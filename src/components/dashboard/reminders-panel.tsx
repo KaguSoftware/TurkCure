@@ -579,10 +579,23 @@ export function RemindersPanel({
                   </span>
                 </p>
                 <p className="truncate text-xs text-muted">
-                  <span className="whitespace-nowrap">
+                  {/* The date is the payload of a reminder ("X — arrival" only
+                      means anything with its when), so it reads a size up and
+                      in full ink; the time stays quiet beside it. */}
+                  <span
+                    className={cn(
+                      "whitespace-nowrap text-sm font-semibold tabular-nums",
+                      overdue ? "text-danger" : "text-foreground"
+                    )}
+                  >
                     {new Date(r.due_at).toLocaleString("en-GB", {
+                      weekday: "short",
                       day: "numeric",
                       month: "short",
+                    })}
+                  </span>
+                  <span className="ml-1.5 whitespace-nowrap">
+                    {new Date(r.due_at).toLocaleString("en-GB", {
                       hour: "2-digit",
                       minute: "2-digit",
                     })}

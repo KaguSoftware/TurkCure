@@ -1060,6 +1060,13 @@ for viewers west of UTC, and "Overdue" from 3am of the event day.
   edit dialog protects the cron's `payment:<uuid>` marker note (hidden input,
   not editable); `DateTimePicker` renders an off-grid time (e.g. a 14:37
   snooze) as an extra option instead of a blank select.
+- **Follow-up (same day, on live feedback)**: the arrival reminder sits ON the
+  arrival date titled `<name> — arrival` — the old "arrives tomorrow" (−1 day)
+  title was only true for one of the weeks it sat in the list. Row layout: the
+  date (weekday + day + month) is the visual anchor — `text-sm font-semibold`,
+  danger-colored when overdue — with the time quiet beside it.
+  **0030_arrival_reminder_title.sql** (⚠️ apply by hand) rewrites existing open
+  arrival rows (+1 day, new title) so they don't wait for a case save to heal.
 
 ---
 
