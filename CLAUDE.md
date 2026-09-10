@@ -1200,6 +1200,50 @@ rendered advance width matches "10.900" exactly, 67.64pt). Visual documents are
 correct; copy-paste, text search and screen readers are not. Worth fixing
 upstream or by moving that one value off `fontWeight: 700`.
 
+## Recent work — 2026-09-10 tab switches stop re-rendering the server
+
+"Insanely slow" turned out not to be a data-volume problem, and the fix was the
+opposite of loading more. **Measured** (service-role script against the live
+project): a minimal `HEAD` query that returns no rows takes **320–350ms**, a raw
+REST ping ~350–410ms, while the whole database is 14 patients / 11 cases / 11
+payments / 7 quote items. So rows are free and **requests cost ~320ms each**;
+the patient page's seven parallel queries land in ~905ms because that is
+essentially one round trip.
+
+The waste: `router.replace()` is a real navigation, so Next refetched the route's
+RSC payload and re-ran the server component — **all seven queries** — on every
+`?tab=` click, to render data the client already had in props. Same for
+`/finance` and `/settings` (`?tab=`) and the patients board/table toggle
+(`?view=`). None of those three pages read `searchParams` at all.
+
+- **`src/lib/use-view-param.ts`** — `useViewParam()` holds the value in React
+  state (instant, and rendering never depends on the router noticing) and mirrors
+  it into the URL with `window.history.replaceState` via `writeParams()`, which
+  issues no request. Deep links, refresh and copy-paste still work because the
+  initial state is seeded from the URL; like `router.replace` it adds no history
+  entry, so the back button is unchanged.
+- ⚠️ **Only for params the server does not read.** `/patients` genuinely filters,
+  sorts and paginates server-side from `?q=`/`?status=`/`?sort=`/`?dir=`/`?page=`,
+  so those MUST stay `router.replace()` — a shallow write there changes the URL
+  and leaves the rows stale. Only `?view=` moved on that page.
+- `patient-detail.tsx` now owns `tab` and `case` locally (legacy `?tab=Payments`
+  / `?tab=Case & Quote` still map through `LEGACY_TABS`). `clearSelectedCase`
+  stays shallow because `deleteCase` already revalidates the path.
+- Browser-verified with Playwright counting Next's `_rsc=` fetches: **0 requests
+  across five patient-tab clicks** (was one each), 0 for the finance/settings
+  tabs and the view toggle, and still **1 for a patients sort click** — the
+  regression that would matter most if it were 0. Deep link, legacy link and
+  switch-then-reload all resolve to the right tab.
+
+⚠️ **The remaining bottleneck is network latency, not code.** ~320ms per
+Supabase request sets the floor on every page, so any page that must hit the DB
+costs at least that. If the app still feels slow, the lever is where the Supabase
+project lives relative to its users and to the Vercel region — not more caching
+or bigger fetches. (Caching the patient-detail reads under a tag would make
+repeat visits instant, but every patient/case/payment/quote write would have to
+raise that tag; not done.) Also note the dev server adds Turbopack compile time
+on first hit of each route and is not representative of production.
+
 ---
 
 _Keep this file current: when you make a materially new decision or change the

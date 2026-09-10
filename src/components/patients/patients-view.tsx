@@ -41,7 +41,8 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { usePresence } from "@/lib/use-presence";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { PATIENT_STATUSES, type Patient, type PatientStatus } from "@/lib/types";
-import { cn, formatDate, waLink } from "@/lib/utils";
+import { cn, formatDate, waLink } from "@/lib/utils";
+import { writeParams } from "@/lib/use-view-param";
 
 export function PatientsView({
   patients,
@@ -87,7 +88,10 @@ export function PatientsView({
   // Patient ids with an in-flight status change, so the card select shows it's saving.
   const [statusPending, setStatusPending] = React.useState<ReadonlySet<string>>(new Set());
   // View mode lives in local state for an instant toggle, mirrored into ?view=
-  // so it survives navigation/refresh and can be deep-linked.
+  // so it survives navigation/refresh and can be deep-linked. The mirror is a
+  // SHALLOW history write: the server page reads q/status/sort/page (which do
+  // need a refetch) but never ?view=, so navigating for it re-ran the paginated
+  // query for nothing.
   const urlView: "board" | "table" = searchParams.get("view") === "table" ? "table" : "board";
   const [mode, setMode] = React.useState<"board" | "table">(urlView);
   const [seenUrlView, setSeenUrlView] = React.useState(urlView);
@@ -385,7 +389,7 @@ export function PatientsView({
             <button
               onClick={() => {
                 setMode("board");
-                setParams({ view: null }, false);
+                writeParams(pathname, { view: null });
               }}
               className={cn(
                 "pressable flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer",
@@ -397,7 +401,7 @@ export function PatientsView({
             <button
               onClick={() => {
                 setMode("table");
-                setParams({ view: "table" }, false);
+                writeParams(pathname, { view: "table" });
               }}
               className={cn(
                 "pressable flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium cursor-pointer",

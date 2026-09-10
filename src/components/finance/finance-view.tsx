@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useViewParam } from "@/lib/use-view-param";
 import { Download } from "lucide-react";
 import { Select } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -37,13 +38,9 @@ export function FinanceView({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const urlTab = searchParams.get("tab");
-  const tab: Tab = (TABS as readonly string[]).includes(urlTab ?? "") ? (urlTab as Tab) : "Overview";
-  const setTab = (t: Tab) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("tab", t);
-    router.replace(`${pathname}?${params}`, { scroll: false });
-  };
+  // Shallow: this page reads no searchParams, and all three tabs derive from
+  // the same already-loaded rows, so a tab click must not re-render the server.
+  const [tab, setTab] = useViewParam("tab", TABS, "Overview");
 
   const [currency, setCurrency] = React.useState("ALL");
   const [period, setPeriod] = React.useState<Period>("all");

@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useViewParam } from "@/lib/use-view-param";
 import { useTheme } from "next-themes";
 import { Check, Moon, Sun, Upload, Trash2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,12 +64,9 @@ export function SettingsView({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const urlTab = searchParams.get("tab");
-  const tab = (tabs as readonly string[]).includes(urlTab ?? "")
-    ? (urlTab as (typeof tabs)[number])
-    : tabs[0];
-  const setTab = (t: (typeof tabs)[number]) =>
-    router.replace(`${pathname}?tab=${t}`, { scroll: false });
+  // Shallow: the settings page reads no searchParams, so switching tabs was a
+  // full server re-render for a purely client-side view change.
+  const [tab, setTab] = useViewParam("tab", tabs, tabs[0]);
   const tabIndex = tabs.indexOf(tab);
 
   return (

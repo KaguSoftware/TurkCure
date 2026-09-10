@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   CalendarPlus,
@@ -22,6 +22,7 @@ import { useAction } from "@/lib/use-action";
 import { syncCaseReminders } from "@/lib/actions/cases";
 import { setPatientStatus } from "@/lib/actions/patients";
 import { cn, formatDate, formatMoney, waLink } from "@/lib/utils";
+import { useViewParam, writeParams } from "@/lib/use-view-param";
 import { MessageCircle } from "lucide-react";
 import type {
   Case,
@@ -84,40 +85,45 @@ export function PatientDetail({
   currentUserId: string;
   directories: Directories;
 }) {
-  // Tab and selected case live in the URL (?tab=, ?case=) so links, refresh, and
-  // the back button all land on the same view.
-  const router = useRouter();
+  // Tab and selected case live in the URL (?tab=, ?case=) so links and refresh
+  // land on the same view — but SHALLOWLY. This page loads every tab's data in
+  // one batch, and this server component never reads searchParams, so the old
+  // router.replace() re-ran all seven queries on each tab click to render data
+  // the client already had. See lib/use-view-param.ts.
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const urlTab = searchParams.get("tab");
-  const tab: (typeof TABS)[number] = (TABS as readonly string[]).includes(urlTab ?? "")
-    ? (urlTab as (typeof TABS)[number])
-    : LEGACY_TABS[urlTab ?? ""] ?? "Case";
-  const setParam = (key: string, value: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set(key, value);
-    router.replace(`${pathname}?${params}`, { scroll: false });
-  };
-  const setTab = (t: (typeof TABS)[number]) => setParam("tab", t);
+  const [tab, setTab] = useViewParam(
+    "tab",
+    TABS,
+    "Case",
+    // Old deep links (?tab=Case%20%26%20Quote, ?tab=Payments) still resolve.
+    (raw) => LEGACY_TABS[raw] ?? null
+  );
   const [editOpen, setEditOpen] = React.useState(false);
   const [combinedOpen, setCombinedOpen] = React.useState(false);
   // One language choice for every PDF on this page, remembered per browser.
   const [pdfLang, setPdfLang] = usePdfLanguage();
   const [confirmSync, setConfirmSync] = React.useState(false);
   const syncing = useAction();
-  // Which case is being viewed; "new" shows an empty create form for a repeat visit.
-  const urlCase = searchParams.get("case");
+  // Which case is being viewed; "new" shows an empty create form for a repeat
+  // visit. Also shallow — switching case only re-renders the loaded props.
+  const [caseParam, setCaseParam] = React.useState<string | null>(() =>
+    searchParams.get("case")
+  );
   const selectedCaseId: string | "new" =
-    urlCase === "new" || cases.some((c) => c.id === urlCase)
-      ? (urlCase as string)
+    caseParam === "new" || cases.some((c) => c.id === caseParam)
+      ? (caseParam as string)
       : cases[0]?.id ?? "new";
-  const setSelectedCaseId = (id: string | "new") => setParam("case", id);
+  const setSelectedCaseId = (id: string | "new") => {
+    setCaseParam(id);
+    writeParams(pathname, { case: id });
+  };
   // After a delete the id in the URL points at a case that no longer exists;
   // drop the param entirely so the fallback picks the next remaining case.
+  // deleteCase revalidates the path, so the fresh case list arrives on its own.
   const clearSelectedCase = () => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.delete("case");
-    router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
+    setCaseParam(null);
+    writeParams(pathname, { case: null });
   };
   const activeCase =
     selectedCaseId === "new" ? null : cases.find((c) => c.id === selectedCaseId) ?? cases[0] ?? null;
