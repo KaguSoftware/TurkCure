@@ -25,7 +25,7 @@ import { upsertReminder, toggleReminderDone, deleteReminder } from "@/lib/action
 import { ReminderForm, TYPE_META } from "@/components/reminders/reminder-form";
 import type { Reminder, ReminderType } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { isReminderOverdue } from "@/lib/dates";
+import { isReminderOverdue, localDay } from "@/lib/dates";
 import { usePresence } from "@/lib/use-presence";
 
 const STRIKE_MS = 750; // check pop + line draw before the row starts leaving
@@ -36,17 +36,21 @@ export function RemindersPanel({
   completedReminders = [],
   agents,
   currentUserId,
-  horizonDays = 14,
+  periodPhrase = "the next 14 days",
   laterCount = 0,
+  overdueBefore = 0,
 }: {
   reminders: Reminder[];
   completedReminders?: Reminder[];
   agents: { id: string; name: string }[];
   currentUserId: string;
-  /** The dashboard's ?days= window; only used for copy. */
-  horizonDays?: number;
-  /** Open reminders due beyond the window — shown so they're never invisible. */
+  /** The dashboard's active period, as a phrase so it slots into a sentence
+   *  ("the next 14 days", "1–20 Oct 2026"). Copy only. */
+  periodPhrase?: string;
+  /** Open reminders outside the period — shown so they're never invisible. */
   laterCount?: number;
+  /** Shown rows that predate the period's start; overdue is never hidden. */
+  overdueBefore?: number;
 }) {
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<Reminder | null>(null);
@@ -390,9 +394,7 @@ export function RemindersPanel({
           if (assigneeFilter !== "all" && r.assigned_to !== assigneeFilter) return false;
           // Compare in the viewer's calendar day — the DatePicker values are
           // local days, and slicing the ISO string would compare the UTC day.
-          const d = new Date(r.due_at);
-          const pad = (n: number) => String(n).padStart(2, "0");
-          const due = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          const due = localDay(Date.parse(r.due_at));
           if (dueFrom && due < dueFrom) return false;
           if (dueTo && due > dueTo) return false;
           return true;
@@ -522,7 +524,15 @@ export function RemindersPanel({
               ? "No reminders match these filters."
               : scope === "mine" && withDone.length > 0
                 ? "Nothing assigned to you — switch to Everyone to see the rest."
-                : `All clear — nothing due in the next ${horizonDays} days.`}
+                : `All clear — nothing due in ${periodPhrase}.`}
+          </p>
+        )}
+        {/* A period is a lens on what's coming, not permission to hide
+            something already missed — so overdue rows stay listed even when the
+            window starts later, and we say so rather than leaving it puzzling. */}
+        {overdueBefore > 0 && (
+          <p className="pb-1 text-xs text-muted-light">
+            Plus {overdueBefore} overdue from before this period — never hidden.
           </p>
         )}
         {shown.map((r) => {
@@ -659,7 +669,7 @@ export function RemindersPanel({
             entered it; now at least their existence is stated. */}
         {laterCount > 0 && (
           <p className="pt-1 text-center text-xs text-muted-light">
-            +{laterCount} more not shown — due beyond {horizonDays} days or past the fetch cap
+            +{laterCount} more not shown — due outside {periodPhrase} or past the fetch cap
           </p>
         )}
 

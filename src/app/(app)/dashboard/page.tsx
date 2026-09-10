@@ -1,23 +1,39 @@
 import { createClient, requireProfile } from "@/lib/supabase/server";
+import { DashboardContent } from "@/components/dashboard/dashboard-content";
 import {
-  DashboardContent,
-  type ArrivalRow,
-  type PaymentDueRow,
-} from "@/components/dashboard/dashboard-content";
-import type { Reminder } from "@/lib/types";
+  arrivalsQuery,
+  paymentsDueQuery,
+  remindersBeyondQuery,
+  remindersWindowQuery,
+  type WindowBounds,
+} from "@/lib/data/dashboard-window";
+import { FETCH_DAYS } from "@/components/dashboard/horizon";
+import type { ArrivalRow, PaymentDueRow, Reminder } from "@/lib/types";
 import { addDays } from "date-fns";
 
 export const metadata = { title: "Dashboard" };
-
-// One fixed fetch window; the period select filters it CLIENT-side so changing
-// it re-renders instantly (no server round trip per click).
-const FETCH_DAYS = 90;
 
 export default async function DashboardPage() {
   const profile = await requireProfile();
   const supabase = await createClient();
   const now = new Date();
-  const horizon = addDays(now, FETCH_DAYS).toISOString();
+
+  // One fixed forward window; the period select filters it CLIENT-side so
+  // changing it re-renders instantly (no server round trip per click). A period
+  // reaching outside this window goes through lib/actions/dashboard.ts instead.
+  //
+  // Server-side "today" is deliberately the UTC day here: it is only a floor
+  // for the arrivals query, and the client re-filters everything against the
+  // viewer's own calendar day anyway.
+  const horizon = addDays(now, FETCH_DAYS);
+  const today = now.toISOString().slice(0, 10);
+  const bounds: WindowBounds = {
+    fromDate: null, // today-anchored: keeps overdue rows in the payload
+    toDate: horizon.toISOString().slice(0, 10),
+    fromIso: null,
+    toIso: horizon.toISOString(),
+    today,
+  };
 
   const [
     { data: reminders, count: windowCount },
@@ -27,51 +43,22 @@ export default async function DashboardPage() {
     { data: arrivals },
     { data: paymentsDue },
     { data: agents },
-  ] =
-    await Promise.all([
-      // Open reminders plus ones checked off within the last 24h (they stay
-      // visible, struck through, until a day has passed or they're deleted).
-      // count: "exact" so rows the 60-row cap crowds out are surfaced in the
-      // "+N more" line instead of silently missing.
-      supabase
-        .from("reminders")
-        .select("*, patients(full_name)", { count: "exact" })
-        .or(`done_at.is.null,done_at.gte.${addDays(now, -1).toISOString()}`)
-        .lte("due_at", horizon)
-        .order("due_at")
-        .limit(60),
-      // Older completions (1–7 days ago) live behind the "Show completed" toggle.
-      supabase
-        .from("reminders")
-        .select("*, patients(full_name)")
-        .not("done_at", "is", null)
-        .gte("done_at", addDays(now, -7).toISOString())
-        .order("done_at", { ascending: false })
-        .limit(15),
-      // Open reminders beyond even the 90-day fetch, so they're never invisible.
-      supabase
-        .from("reminders")
-        .select("id", { count: "exact", head: true })
-        .is("done_at", null)
-        .gt("due_at", horizon),
-      supabase.rpc("patient_status_counts"),
-      supabase
-        .from("cases")
-        .select("id, arrival_date, surgery_date, patients(id, full_name), operation_types(name)")
-        .gte("arrival_date", now.toISOString().slice(0, 10))
-        .lte("arrival_date", horizon.slice(0, 10))
-        .order("arrival_date")
-        .limit(60),
-      supabase
-        .from("payments")
-        .select("*, cases(patient_id, patients(full_name))")
-        .neq("status", "paid")
-        .not("due_date", "is", null)
-        .lte("due_date", horizon.slice(0, 10))
-        .order("due_date")
-        .limit(60),
-      supabase.from("profiles").select("id, name").eq("active", true),
-    ]);
+  ] = await Promise.all([
+    remindersWindowQuery(supabase, bounds),
+    // Older completions (1–7 days ago) live behind the "Show completed" toggle.
+    supabase
+      .from("reminders")
+      .select("*, patients(full_name)")
+      .not("done_at", "is", null)
+      .gte("done_at", addDays(now, -7).toISOString())
+      .order("done_at", { ascending: false })
+      .limit(15),
+    remindersBeyondQuery(supabase, bounds),
+    supabase.rpc("patient_status_counts"),
+    arrivalsQuery(supabase, bounds),
+    paymentsDueQuery(supabase, bounds),
+    supabase.from("profiles").select("id, name").eq("active", true),
+  ]);
 
   const counts: Record<string, number> = {};
   for (const row of (statusCounts ?? []) as { status: string; count: number }[])

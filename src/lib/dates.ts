@@ -33,6 +33,19 @@ export function parseDateOnly(date: string): Date {
   return new Date(y, m - 1, d);
 }
 
+/**
+ * An instant → the viewer's LOCAL calendar day as "YYYY-MM-DD" — the inverse of
+ * `parseDateOnly`. Never `toISOString().slice(0, 10)`: that is the UTC day,
+ * which is nobody's day and lands a day early for anyone east of UTC (an
+ * Istanbul user before 03:00 got yesterday). Date-only columns and the
+ * DatePicker both speak local days, so this is the one way to name "a day".
+ */
+export function localDay(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** Today's calendar date in Istanbul, as "YYYY-MM-DD" — server-TZ independent. */
 export function istanbulToday(nowMs = Date.now()): string {
   return new Date(nowMs + TR_OFFSET_MS).toISOString().slice(0, 10);

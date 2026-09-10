@@ -248,6 +248,26 @@ export interface Reminder {
   patients?: { full_name: string } | null;
 }
 
+/** A dashboard "Upcoming arrivals" row. Lives here rather than beside its query
+ *  because the client view, the server page and the period action all need it. */
+export interface ArrivalRow {
+  id: string;
+  arrival_date: string;
+  patients: { id: string; full_name: string } | null;
+  operation_types: { name: string } | null;
+}
+
+/** A dashboard "Payments due & overdue" row. */
+export interface PaymentDueRow {
+  id: string;
+  direction: string;
+  counterparty_type: string;
+  due_date: string;
+  amount: number | string;
+  currency: string;
+  cases: { patient_id: string; patients: { full_name: string } | null } | null;
+}
+
 export interface PatientFile {
   id: string;
   patient_id: string;
