@@ -5,17 +5,22 @@ import { createClient, getProfile } from "@/lib/supabase/server";
 import { getOrganization } from "@/lib/data/org";
 import { PdfHeader, PdfFooter, makePdfCtx, renderThemedPdf, withSafeLogo } from "@/lib/pdf/common";
 import { orgToPdfTheme, DEFAULT_PDF_THEME } from "@/lib/pdf/theme";
+import { parsePdfLocale } from "@/lib/pdf/strings";
 import { PdfMarkdown } from "@/lib/pdf/markdown";
 import { slugify } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const profile = await getProfile();
   if (!profile || !profile.active) return new NextResponse("Unauthorized", { status: 401 });
 
   const { id } = await params;
   const supabase = await createClient();
+  // Chrome only: the instruction BODY is author-written markdown and prints as
+  // authored. A Spanish instruction sheet means authoring a Spanish template,
+  // which instruction_templates.language already models.
+  const locale = parsePdfLocale(new URL(request.url).searchParams.get("lang"));
 
   const [{ data: ins }, org] = await Promise.all([
     supabase
@@ -52,15 +57,19 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     });
   }
 
-  const ctx = makePdfCtx(await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME));
+  const ctx = makePdfCtx(
+    await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME),
+    locale
+  );
   const s = ctx.styles;
+  const t = ctx.t;
 
   const doc = (
     <Document title={`${org?.name ?? "TurkCure"} — ${ins.title}`}>
       <Page size="A4" style={s.page}>
         <PdfHeader
           title={<Text style={s.docTitle}>{ins.title ?? ""}</Text>}
-          meta={patientName ? `Prepared for ${patientName}` : undefined}
+          meta={patientName ? t.t("instruction.preparedFor", { name: patientName }) : undefined}
         />
 
         <PdfMarkdown md={ins.body_md ?? ""} />

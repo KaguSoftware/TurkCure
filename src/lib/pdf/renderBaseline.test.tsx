@@ -19,7 +19,8 @@ import { renderToBuffer, Document, Page, Text } from "@react-pdf/renderer";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EditorDocBody } from "./editorDoc";
-import { pdfStyles as s, PdfHeader, PdfFooter } from "./common";
+import { pdfStyles as s, PdfHeader, PdfFooter, makePdfCtx, renderThemedPdf } from "./common";
+import { PDF_T } from "./strings";
 import {
   CaseCover,
   PatientInfoSection,
@@ -101,5 +102,75 @@ describe.runIf(Boolean(OUT))("pdf render baseline", () => {
       </Document>
     );
     writeFileSync(join(OUT as string, "generated.pdf"), generatedBuf);
+  });
+
+  /**
+   * Spanish worst case. Spanish copy runs 15–25% longer, hyphenation is off,
+   * and every TableSection is wrap={false} — react-pdf CLIPS an over-tall one
+   * silently, so this exists to be rasterized and read, not just to not throw.
+   * Deliberately hostile: long procedure name, a full bullet list with long
+   * free-text lines, four extras, 12 nights.
+   */
+  it("writes the Spanish worst-case fixture renders", async () => {
+    mkdirSync(OUT as string, { recursive: true });
+    const t = PDF_T.es;
+    const heavy: CaseDocData = {
+      ...CASE,
+      op: "Trasplante Capilar DHI con Zona Donante Ampliada",
+      totalNights: 12,
+      hospitalNights: 3,
+      total: 15400,
+      deposit: 4500,
+      depositDisplay: "4.500 Euros",
+      packageBullets: [
+        t.t("package.doctorConsultationWith", { doctor: "Dr. Mehmet Yilmaz Demirkan" }),
+        t.t("package.surgery"),
+        t.t("package.operatingRoom"),
+        t.plural("package.hospitalNights", 3),
+        t.plural("package.hotelNights", 12),
+        t.t("package.medication"),
+        "Análisis de sangre completo y electrocardiograma previos",
+        "Kit de lavado postoperatorio y medicación para un mes",
+        t.t("package.translator"),
+        t.t("package.transfers"),
+      ],
+      additionalCosts: [
+        { title: "Cirugía de revisión", amount: 500 },
+        { title: "Sesión de mesoterapia capilar", amount: 250 },
+        { title: "Noches de hotel adicionales", amount: 480 },
+        { title: "Traslado privado al aeropuerto", amount: 90 },
+      ],
+    };
+
+    const ctx = makePdfCtx(DEFAULT_PDF_THEME, "es");
+    const esGenerated = await renderThemedPdf(
+      ctx,
+      <Document title="Baseline ES">
+        <CaseCover data={heavy} patientName={PATIENT.full_name} />
+        <Page size="A4" style={ctx.styles.page}>
+          <PdfHeader
+            accent="gold"
+            title={<Text style={ctx.styles.docTitle}>{t.t("doc.headerTitle")}</Text>}
+            meta={`${t.t("meta.wof")}  ·  ${t.t("meta.issued")} 01.01.2026  ·  ${t.t("meta.ref")} PROTO-1`}
+          />
+          <PatientInfoSection patient={PATIENT} number={1} />
+          <CaseBody data={heavy} imageUrls={{}} />
+          <CompanySection patient={PATIENT} number={8} />
+          <ConfirmationBlock />
+          <PdfFooter />
+        </Page>
+      </Document>
+    );
+    writeFileSync(join(OUT as string, "generated-es.pdf"), esGenerated);
+
+    const esEditor = await renderThemedPdf(
+      ctx,
+      <Document>
+        <Page size="A4" style={ctx.styles.page}>
+          <EditorDocBody doc={buildCaseDoc(heavy, PATIENT, DEFAULT_PDF_THEME.company, "es")} />
+        </Page>
+      </Document>
+    );
+    writeFileSync(join(OUT as string, "editor-es.pdf"), esEditor);
   });
 });

@@ -240,6 +240,61 @@ describe("editorDoc mapper", () => {
     const company = doc.content.find((n) => n.type === BLOCK.companyCard);
     expect((company?.attrs as { number: string }).number).toBe("8");
   });
+
+  // ---- Spanish seeds ----
+  // Note the tests above deliberately keep calling buildCaseDoc with THREE
+  // arguments: the locale defaults to English, so if any of their English
+  // assertions ever break, English output has drifted.
+
+  it("seeds a Spanish document, including money grouping and plurals", () => {
+    const doc = buildCaseDoc(
+      { ...CASE, currency: "Euros" },
+      PATIENT,
+      COMPANY_FIXTURE,
+      "es"
+    );
+    const titles = doc.content
+      .map((n) => (n.attrs as { title?: string } | undefined)?.title)
+      .filter(Boolean);
+    expect(titles).toContain("Información del Paciente");
+    expect(titles).toContain("Detalles del Paquete");
+    expect(titles).toContain("Información de Pago");
+    expect(titles).toContain("Costes Adicionales");
+
+    const pay = doc.content.find((n) => n.type === BLOCK.paymentSummary)?.attrs as {
+      rows: { label: string; value: string }[];
+      balanceLabel: string;
+      note: string;
+    };
+    expect(pay.rows.map((r) => r.label)).toContain("Depósito pagado");
+    expect(pay.balanceLabel).toBe("Saldo pendiente");
+    expect(pay.note).toContain("Estambul");
+
+    const confirmation = doc.content.find((n) => n.type === BLOCK.confirmationBlock)?.attrs as {
+      title: string;
+      body: string;
+      signers: string[];
+    };
+    expect(confirmation.title).toBe("Confirmación");
+    expect(confirmation.body).toContain(`organizados por ${COMPANY_FIXTURE.name}.`);
+    expect(confirmation.signers).toEqual(["Firma del paciente", "Fecha"]);
+  });
+
+  it("numbers sections identically in both languages", () => {
+    const en = buildCaseDoc(CASE, PATIENT, COMPANY_FIXTURE, "en");
+    const es = buildCaseDoc(CASE, PATIENT, COMPANY_FIXTURE, "es");
+    const numbers = (d: typeof en) =>
+      d.content.map((n) => (n.attrs as { number?: string } | undefined)?.number);
+    expect(numbers(es)).toEqual(numbers(en));
+    expect(es.content.map((n) => n.type)).toEqual(en.content.map((n) => n.type));
+  });
+
+  it("renders a Spanish document through the real renderer without throwing", async () => {
+    const doc = buildCaseDoc(CASE, PATIENT, COMPANY_FIXTURE, "es");
+    const buf = await render(doc);
+    expect(buf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    expect(buf.length).toBeGreaterThan(1000);
+  });
 });
 
 // Silences an unused-import lint on the constructors kept for readability.

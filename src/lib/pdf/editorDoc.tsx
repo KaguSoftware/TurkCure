@@ -47,9 +47,12 @@ const warnDev = (msg: string, node: DocNode) => {
 };
 
 /** Visible marker for a block whose data was lost — silence would hide it. */
-const FaultyBlock = () => (
-  <Text style={{ fontSize: 8, color: MUTED, marginBottom: 8 }}>[Block could not be rendered]</Text>
-);
+const FaultyBlock = () => {
+  const { t } = usePdfTheme();
+  return (
+    <Text style={{ fontSize: 8, color: MUTED, marginBottom: 8 }}>{t.t("fallback.block")}</Text>
+  );
+};
 
 /** Inline text runs with bold/underline marks. Italic renders as regular — no
  *  italic face is registered, which is why the editor disables it outright. */
@@ -207,7 +210,7 @@ const HEADING_SIZE: Record<number, number> = { 2: 13, 3: 11 };
 /** One block node. A single switch in a try/catch — no generic walker: each
  *  case decides whether and how to recurse. */
 function BlockNode({ node }: { node: DocNode }): React.ReactElement | null {
-  const { theme, styles: s } = usePdfTheme();
+  const { theme, styles: s, t } = usePdfTheme();
   try {
     switch (node.type) {
       case BLOCK.paragraph: {
@@ -271,7 +274,12 @@ function BlockNode({ node }: { node: DocNode }): React.ReactElement | null {
           <TableSection number={a?.number} title={String(a?.title ?? "")} wrap={false}>
             <View style={{ paddingVertical: 12, paddingHorizontal: 14 }}>
               <Text style={{ fontWeight: 700, color: INK, marginBottom: 8, fontSize: 10.5 }}>
-                Procedure: {a?.procedure || "Treatment package"}
+                {/* One interpolated string, exactly as CaseBody renders it —
+                    two sibling runs would kern differently and break the
+                    byte-identity between the generated and edited documents. */}
+                {t.t("package.procedure", {
+                  op: a?.procedure || t.t("package.procedureFallback"),
+                })}
               </Text>
               {/* Two explicit columns, NOT one `flexWrap: "wrap"` row: react-pdf
                   under-measures a wrapped flex container (it reports roughly one
@@ -311,7 +319,7 @@ function BlockNode({ node }: { node: DocNode }): React.ReactElement | null {
               ))}
               <View style={[s.tRowLast, { backgroundColor: theme.coverSoftBg }]}>
                 <Text style={[s.tLabel, { backgroundColor: "transparent", color: theme.coverAccentDark }]}>
-                  {a?.balanceLabel ?? "Remaining balance"}
+                  {a?.balanceLabel ?? t.t("row.balance")}
                 </Text>
                 <Text style={[s.tValue, { fontSize: 12, fontWeight: 700, color: theme.coverBg }]}>
                   {a?.balanceValue ?? "—"}
@@ -370,10 +378,10 @@ function BlockNode({ node }: { node: DocNode }): React.ReactElement | null {
 
       case BLOCK.confirmationBlock: {
         const a = node.attrs as ConfirmationBlockAttrs | undefined;
-        const signers = Array.isArray(a?.signers) ? a.signers.map(String) : ["Patient Signature", "Date"];
+        const signers = Array.isArray(a?.signers) ? a.signers.map(String) : [t.t("confirm.signature"), t.t("confirm.date")];
         return (
           <View wrap={false} style={{ marginTop: 4 }}>
-            <Text style={s.instrHeading}>{a?.title ?? "Confirmation"}</Text>
+            <Text style={s.instrHeading}>{a?.title ?? t.t("confirm.title")}</Text>
             <Text style={{ marginBottom: 26, lineHeight: 1.5, color: TEXT }}>{a?.body ?? ""}</Text>
             <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 34 }}>
               {signers.map((label, i) => (

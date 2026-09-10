@@ -5,6 +5,7 @@ import { createClient, getProfile } from "@/lib/supabase/server";
 import { getOrganization } from "@/lib/data/org";
 import { fmtDate, PdfHeader, PdfFooter, makePdfCtx, renderThemedPdf, withSafeLogo } from "@/lib/pdf/common";
 import { orgToPdfTheme, DEFAULT_PDF_THEME } from "@/lib/pdf/theme";
+import { parsePdfLocale } from "@/lib/pdf/strings";
 import {
   loadCaseData,
   pdfFilenameHeaders,
@@ -17,15 +18,20 @@ import {
 
 export const runtime = "nodejs";
 
-export async function GET(_request: Request, { params }: { params: Promise<{ caseId: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ caseId: string }> }) {
   const profile = await getProfile();
   if (!profile || !profile.active) return new NextResponse("Unauthorized", { status: 401 });
 
   const { caseId } = await params;
   const supabase = await createClient();
 
+  // Parsed ONCE and shared by the data layer and the render context: the money
+  // strings baked into caseData sit beside labels rendered from the ctx, so a
+  // mismatch would print "15.000 Euros" under "Total package price".
+  const locale = parsePdfLocale(new URL(request.url).searchParams.get("lang"));
+
   const [loaded, org] = await Promise.all([
-    loadCaseData(supabase, caseId),
+    loadCaseData(supabase, caseId, locale),
     getOrganization(profile.org_id),
   ]);
   // Route handlers bypass the app layout's suspension redirect — enforce the
@@ -34,8 +40,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ cas
   if (!loaded) return new NextResponse("Not found", { status: 404 });
   const { case: caseData, patient, imageUrls } = loaded;
 
-  const ctx = makePdfCtx(await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME));
+  const ctx = makePdfCtx(
+    await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME),
+    locale
+  );
   const s = ctx.styles;
+  const t = ctx.t;
 
   const issued = fmtDate(new Date().toISOString());
   // Company follows the case body, so it lands after Additional Costs when the
@@ -49,8 +59,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ cas
       <Page size="A4" style={s.page}>
         <PdfHeader
           accent="gold"
-          title={<Text style={s.docTitle}>Treatment &amp; Reservation Confirmation</Text>}
-          meta={`WOF  ·  Issued ${issued}  ·  Ref ${caseData.ref}`}
+          title={<Text style={s.docTitle}>{t.t("doc.headerTitle")}</Text>}
+          meta={`${t.t("meta.wof")}  ·  ${t.t("meta.issued")} ${issued}  ·  ${t.t("meta.ref")} ${caseData.ref}`}
         />
 
         <PatientInfoSection patient={patient} number={1} />

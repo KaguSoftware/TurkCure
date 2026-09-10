@@ -15,6 +15,8 @@ import { toast } from "@/components/ui/toast";
 import { attachInstruction, updateInstruction, removeInstruction } from "@/lib/actions/cases";
 import { useOptimisticList, tempId } from "@/lib/use-optimistic-list";
 import type { Case, CaseInstruction, Patient } from "@/lib/types";
+import { pdfLangQuery, usePdfLanguage } from "./pdf-language";
+import { PDF_LOCALES, PDF_LOCALE_LABEL, type PdfLocale } from "@/lib/pdf/strings";
 
 export function InstructionsTab({
   patient,
@@ -31,6 +33,7 @@ export function InstructionsTab({
   const { items: instructions, mutate, pending: busy } =
     useOptimisticList<CaseInstruction>(serverInstructions);
   const [templateId, setTemplateId] = React.useState("");
+  const [pdfLang, setPdfLang] = usePdfLanguage();
 
   if (!activeCase) {
     return (
@@ -75,7 +78,7 @@ export function InstructionsTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex max-w-md items-end gap-2">
+      <div className="flex max-w-md flex-wrap items-end gap-2">
         <div className="flex-1">
           <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
             <option value="">Choose a template…</option>
@@ -89,6 +92,29 @@ export function InstructionsTab({
         <Button onClick={onAttach} disabled={!templateId} pending={busy}>
           <Plus /> Attach
         </Button>
+      </div>
+
+      {/* One language choice for every sheet below. The BODY is author-written
+          markdown and prints as authored — only the page labels translate, so
+          say so rather than implying a translation that will not happen. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          aria-label="PDF language"
+          className="w-full sm:w-40"
+          value={pdfLang}
+          onChange={(e) => setPdfLang(e.target.value as PdfLocale)}
+        >
+          {PDF_LOCALES.map((l) => (
+            <option key={l} value={l}>
+              {PDF_LOCALE_LABEL[l]}
+            </option>
+          ))}
+        </Select>
+        {pdfLang !== "en" && (
+          <p className="text-xs text-muted">
+            Page labels only — the instruction text prints exactly as written.
+          </p>
+        )}
       </div>
 
       {instructions.length === 0 && (
@@ -105,6 +131,7 @@ export function InstructionsTab({
           key={ins.id}
           patientId={patient.id}
           instruction={ins}
+          lang={pdfLang}
           onRemove={() => onRemove(ins)}
         />
       ))}
@@ -115,10 +142,12 @@ export function InstructionsTab({
 function InstructionCard({
   patientId,
   instruction,
+  lang,
   onRemove,
 }: {
   patientId: string;
   instruction: CaseInstruction;
+  lang: PdfLocale;
   onRemove: () => Promise<void>;
 }) {
   const router = useRouter();
@@ -244,7 +273,7 @@ function InstructionCard({
               <Save /> Save
             </Button>
           )}
-          <a href={`/api/pdf/instruction/${instruction.id}`} download>
+          <a href={`/api/pdf/instruction/${instruction.id}${pdfLangQuery(lang)}`} download>
             <Button variant="secondary" size="sm">
               <FileDown /> Download PDF
             </Button>

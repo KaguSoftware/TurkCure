@@ -5,6 +5,7 @@ import { createClient, getProfile } from "@/lib/supabase/server";
 import { getOrganization } from "@/lib/data/org";
 import { fmtDate, PdfHeader, PdfFooter, makePdfCtx, renderThemedPdf, withSafeLogo } from "@/lib/pdf/common";
 import { orgToPdfTheme, DEFAULT_PDF_THEME } from "@/lib/pdf/theme";
+import { parsePdfLocale } from "@/lib/pdf/strings";
 import {
   loadCasesData,
   pdfFilenameHeaders,
@@ -41,12 +42,15 @@ export async function GET(request: Request) {
   if (caseIds.length > MAX_CASES)
     return new NextResponse(`Select at most ${MAX_CASES} cases`, { status: 400 });
 
+  // Parsed once and shared by the data layer and the render context.
+  const locale = parsePdfLocale(new URL(request.url).searchParams.get("lang"));
+
   const supabase = await createClient();
   // Returns null if any id is missing or the ids span more than one patient —
   // RLS gates access, but this is what stops a hand-crafted URL splicing two
   // patients' cases under a single "Prepared for" name.
   const [loaded, org] = await Promise.all([
-    loadCasesData(supabase, caseIds),
+    loadCasesData(supabase, caseIds, locale),
     getOrganization(profile.org_id),
   ]);
   // Route handlers bypass the app layout's suspension redirect — enforce the
@@ -55,8 +59,12 @@ export async function GET(request: Request) {
   if (!loaded) return new NextResponse("Not found", { status: 404 });
   const { cases, patient, imageUrls } = loaded;
 
-  const ctx = makePdfCtx(await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME));
+  const ctx = makePdfCtx(
+    await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME),
+    locale
+  );
   const s = ctx.styles;
+  const t = ctx.t;
   const issued = fmtDate(new Date().toISOString());
 
   const doc = (
@@ -67,8 +75,8 @@ export async function GET(request: Request) {
       <Page size="A4" style={s.page}>
         <PdfHeader
           accent="gold"
-          title={<Text style={s.docTitle}>Treatment &amp; Reservation Confirmation</Text>}
-          meta={`WOF  ·  Issued ${issued}  ·  ${cases.length} cases`}
+          title={<Text style={s.docTitle}>{t.t("doc.headerTitle")}</Text>}
+          meta={`${t.t("meta.wof")}  ·  ${t.t("meta.issued")} ${issued}  ·  ${t.plural("meta.cases", cases.length)}`}
         />
 
         <PatientInfoSection patient={patient} number={1} />

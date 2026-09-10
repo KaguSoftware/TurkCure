@@ -7,6 +7,9 @@ import { Dialog } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { formatDate } from "@/lib/utils";
 import type { Case } from "@/lib/types";
+import { pdfLangQuery } from "./pdf-language";
+import { PDF_LOCALES, PDF_LOCALE_LABEL, type PdfLocale } from "@/lib/pdf/strings";
+import { Select, Field } from "@/components/ui/input";
 
 /**
  * Picks which of a patient's cases go into one PDF. Selecting a single case
@@ -18,10 +21,16 @@ export function CombinedPdfDialog({
   open,
   onClose,
   cases,
+  lang,
+  onLangChange,
 }: {
   open: boolean;
   onClose: () => void;
   cases: Case[];
+  /** Held by the parent, not this dialog: Dialog unmounts its children, so a
+   *  hook in here would reset the choice on every open. */
+  lang: PdfLocale;
+  onLangChange: (l: PdfLocale) => void;
 }) {
   // Default to everything checked — "give me all of it" is the common case.
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(
@@ -49,7 +58,9 @@ export function CombinedPdfDialog({
     new Set(cases.filter((c) => selected.has(c.id)).map((c) => c.currency)).size > 1;
 
   const href =
-    ids.length === 1 ? `/api/pdf/${ids[0]}` : `/api/pdf/combined?cases=${ids.join(",")}`;
+    ids.length === 1
+      ? `/api/pdf/${ids[0]}${pdfLangQuery(lang)}`
+      : `/api/pdf/combined?cases=${ids.join(",")}${pdfLangQuery(lang, "&")}`;
 
   return (
     <Dialog open={open} onClose={onClose} title="Download combined PDF">
@@ -95,6 +106,27 @@ export function CombinedPdfDialog({
             </label>
           ))}
         </div>
+
+        <Field label="Language">
+          <Select
+            className="w-full sm:w-48"
+            value={lang}
+            onChange={(e) => onLangChange(e.target.value as PdfLocale)}
+          >
+            {PDF_LOCALES.map((l) => (
+              <option key={l} value={l}>
+                {PDF_LOCALE_LABEL[l]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+
+        {lang !== "en" && (
+          <p className="rounded-lg bg-surface-hover px-3 py-2 text-xs text-muted">
+            Any instruction sheets included print their text exactly as written — only the page
+            labels are translated.
+          </p>
+        )}
 
         {mixedCurrency && (
           <p className="rounded-lg bg-surface-hover px-3 py-2 text-xs text-muted">

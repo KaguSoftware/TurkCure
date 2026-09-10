@@ -18,6 +18,7 @@ import {
   CoverOrnament,
   usePdfTheme,
 } from "@/lib/pdf/common";
+import { PDF_T, type PdfLocale, type PdfT } from "@/lib/pdf/strings";
 import { PdfMarkdown } from "@/lib/pdf/markdown";
 
 /**
@@ -106,7 +107,8 @@ function buildCaseData(
   items: Row[],
   paidIn: Row[],
   extras: Row[],
-  instructions: Row[]
+  instructions: Row[],
+  t: PdfT
 ): CaseDocData {
   const caseId = caseRow.id as string;
   const op = (caseRow.operation_types as { name: string } | null)?.name ?? "";
@@ -123,10 +125,10 @@ function buildCaseData(
 
   // The balance math above runs in the case currency, but a patient who paid
   // €500 should see the euros on the document, not only the converted figure.
-  // Same word convention as `money()` in CaseBody: "Euros" for EUR, code otherwise.
+  // Same word convention as `money()` in CaseBody: "Euros" for EUR, code
+  // otherwise — both now go through the one locale-aware formatter.
   const caseCurrencyCode = caseRow.currency as string;
-  const fmtIn = (v: number, code: string) =>
-    `${v.toLocaleString("en-US")} ${code === "EUR" ? "Euros" : code}`;
+  const fmtIn = (v: number, code: string) => t.money(v, t.currencyWord(code));
   const byCurrency = new Map<string, number>();
   for (const p of paidIn) {
     const code = String(p.currency ?? caseCurrencyCode);
@@ -156,15 +158,16 @@ function buildCaseData(
   );
 
   const packageBullets = [
-    doctor ? `Doctor consultation : ${doctor}` : "Doctor consultation",
-    "Surgical procedure",
-    "Hospital operating room costs",
-    ...(hospitalNights ? [`${hospitalNights} night hospital accommodation`] : []),
-    ...(totalNights ? [`${totalNights} nights hotel accommodation`] : []),
-    "Medication included",
+    doctor ? t.t("package.doctorConsultationWith", { doctor }) : t.t("package.doctorConsultation"),
+    t.t("package.surgery"),
+    t.t("package.operatingRoom"),
+    ...(hospitalNights ? [t.plural("package.hospitalNights", hospitalNights)] : []),
+    ...(totalNights ? [t.plural("package.hotelNights", totalNights)] : []),
+    t.t("package.medication"),
+    // Free-text quote lines are user data — never translated.
     ...items.map((i) => i.description).filter((d): d is string => Boolean(d)),
-    "English speaking medical translator",
-    "VIP Airport – Hotel – Hospital transfers",
+    t.t("package.translator"),
+    t.t("package.transfers"),
   ];
 
   return {
@@ -176,7 +179,7 @@ function buildCaseData(
     doctor,
     hospital,
     hotel,
-    currency: caseRow.currency === "EUR" ? "Euros" : (caseRow.currency as string),
+    currency: t.currencyWord(caseRow.currency as string),
     arrival_date: (caseRow.arrival_date as string | null) ?? null,
     departure_date: (caseRow.departure_date as string | null) ?? null,
     surgery_date: (caseRow.surgery_date as string | null) ?? null,
@@ -207,7 +210,8 @@ function buildCaseData(
 
 async function loadPatient(
   supabase: SupabaseClient,
-  patient: PatientJoin | null
+  patient: PatientJoin | null,
+  t: PdfT
 ): Promise<PatientDocData> {
   let coordinator = "";
   if (patient?.assigned_agent_id) {
@@ -219,7 +223,7 @@ async function loadPatient(
     coordinator = agent?.name ?? "";
   }
   return {
-    full_name: patient?.full_name ?? "Patient",
+    full_name: patient?.full_name ?? t.t("fallback.patient"),
     email: patient?.email ?? "",
     phone: patient?.phone ?? "",
     date_of_birth: patient?.date_of_birth ?? null,
@@ -266,7 +270,12 @@ export interface LoadedCases {
  */
 export async function loadCasesData(
   supabase: SupabaseClient,
-  caseIds: string[]
+  caseIds: string[],
+  // Defaults to English so every existing caller and test keeps today's output.
+  // A route must pass the SAME locale here as it gives makePdfCtx: the money
+  // strings baked in below sit beside labels rendered from the ctx, and a
+  // mismatch prints "1.500 Euros" next to "Total package price".
+  locale: PdfLocale = "en"
 ): Promise<LoadedCases | null> {
   if (caseIds.length === 0) return null;
 
@@ -315,14 +324,16 @@ export async function loadCasesData(
     return at.localeCompare(bt);
   });
 
+  const t = PDF_T[locale];
   const cases = ordered.map((row) => {
     const id = row.id as string;
-    return buildCaseData(row, itemsBy[id], paidBy[id], extrasBy[id], instrBy[id]);
+    return buildCaseData(row, itemsBy[id], paidBy[id], extrasBy[id], instrBy[id], t);
   });
 
   const patient = await loadPatient(
     supabase,
-    (caseRows[0].patients ?? null) as PatientJoin | null
+    (caseRows[0].patients ?? null) as PatientJoin | null,
+    t
   );
   const imageUrls = await signImages(
     supabase,
@@ -335,9 +346,10 @@ export async function loadCasesData(
 /** Single-case convenience wrapper over `loadCasesData`. */
 export async function loadCaseData(
   supabase: SupabaseClient,
-  caseId: string
+  caseId: string,
+  locale: PdfLocale = "en"
 ): Promise<{ case: CaseDocData; patient: PatientDocData; imageUrls: Record<string, string> } | null> {
-  const loaded = await loadCasesData(supabase, [caseId]);
+  const loaded = await loadCasesData(supabase, [caseId], locale);
   if (!loaded) return null;
   return { case: loaded.cases[0], patient: loaded.patient, imageUrls: loaded.imageUrls };
 }
@@ -357,7 +369,7 @@ export function CaseCover({
   patientName: string;
   others?: CaseDocData[];
 }) {
-  const { theme } = usePdfTheme();
+  const { theme, t } = usePdfTheme();
   const issued = fmtDate(new Date().toISOString());
   const all = [data, ...others];
   const treatments =
@@ -366,16 +378,19 @@ export function CaseCover({
         ? [data.op]
         : []
       : all.map((c) =>
-          [c.op || "Treatment", c.arrival_date ? fmtDate(c.arrival_date) : null]
+          [
+            c.op || t.t("cover.treatmentFallback"),
+            c.arrival_date ? fmtDate(c.arrival_date) : null,
+          ]
             .filter(Boolean)
             .join("   ·   ")
         );
   return (
     <CoverPage
-      title="Treatment & Reservation"
-      titleAccent="Confirmation"
+      title={t.t("cover.title")}
+      titleAccent={t.t("cover.titleAccent")}
       tagline={theme.company.tagline}
-      preparedForLabel="Prepared for"
+      preparedForLabel={t.t("cover.preparedFor")}
       patientName={patientName}
       treatments={treatments}
       // The doctor/hospital and date lines belong to a single case, so they're
@@ -384,9 +399,11 @@ export function CaseCover({
       line2={others.length === 0 ? data.coverLine2 : ""}
       footer={
         (others.length === 0
-          ? `Ref ${data.ref}`
-          : `${all.length} treatments   ·   Ref ${all.map((c) => c.ref).join(", ")}`) +
-        `   ·   Issued ${issued}` +
+          ? `${t.t("meta.ref")} ${data.ref}`
+          : `${t.plural("cover.treatments", all.length)}   ·   ${t.t("meta.ref")} ${all
+              .map((c) => c.ref)
+              .join(", ")}`) +
+        `   ·   ${t.t("meta.issued")} ${issued}` +
         (theme.company.website ? `   ·   ${theme.company.website}` : "")
       }
     />
@@ -585,7 +602,7 @@ export function CaseDivider({
   total: number;
   breakBefore?: boolean;
 }) {
-  const { theme } = usePdfTheme();
+  const { theme, t } = usePdfTheme();
   const dates =
     data.arrival_date && data.departure_date
       ? `${fmtDate(data.arrival_date)} — ${fmtDate(data.departure_date)}`
@@ -604,7 +621,7 @@ export function CaseDivider({
           marginBottom: 4,
         }}
       >
-        Treatment {index} of {total}
+        {t.t("divider.treatmentOf", { index, total })}
       </Text>
       {/* The title and its meta line are ONE Text with a nested Text, not two
           siblings. As siblings react-pdf laid the second baseline only ~9.7pt
@@ -613,10 +630,12 @@ export function CaseDivider({
           wrapper, nor marginBottom moved that. Inside a single Text the line
           breaking is the text engine's job and the lines can't collide. */}
       <Text style={{ fontFamily: SERIF, fontWeight: 700, color: theme.coverBg, lineHeight: 1.75 }}>
-        <Text style={{ fontSize: 19 }}>{data.op || "Treatment"}</Text>
+        <Text style={{ fontSize: 19 }}>{data.op || t.t("cover.treatmentFallback")}</Text>
         {"\n"}
         <Text style={{ fontSize: 9, fontFamily: SANS, fontWeight: 400, color: MUTED }}>
-          {[dates, data.hospital, `Ref ${data.ref}`].filter(Boolean).join("   ·   ")}
+          {[dates, data.hospital, `${t.t("meta.ref")} ${data.ref}`]
+            .filter(Boolean)
+            .join("   ·   ")}
         </Text>
       </Text>
       <View style={{ height: 1, backgroundColor: TABLE_LINE, marginTop: 10 }} />
@@ -632,15 +651,16 @@ export function PatientInfoSection({
   patient: PatientDocData;
   number: number | string;
 }) {
+  const { t } = usePdfTheme();
   return (
-    <TableSection number={number} title="Patient Information" wrap={false}>
-      <TRow label="Full name" value={patient.full_name} />
-      <TRow label="Date of birth" value={fmtDate(patient.date_of_birth)} />
-      <TRow label="Gender" value={fmtGender(patient.gender)} />
-      <TRow label="Passport number" value={patient.passport_number} />
-      <TRow label="Country" value={patient.country} />
-      <TRow label="Phone / WhatsApp" value={patient.phone} />
-      <TRow label="E-mail" value={patient.email} last />
+    <TableSection number={number} title={t.t("section.patient")} wrap={false}>
+      <TRow label={t.t("row.fullName")} value={patient.full_name} />
+      <TRow label={t.t("row.dob")} value={fmtDate(patient.date_of_birth)} />
+      <TRow label={t.t("row.gender")} value={fmtGender(patient.gender, t)} />
+      <TRow label={t.t("row.passport")} value={patient.passport_number} />
+      <TRow label={t.t("row.country")} value={patient.country} />
+      <TRow label={t.t("row.phone")} value={patient.phone} />
+      <TRow label={t.t("row.email")} value={patient.email} last />
     </TableSection>
   );
 }
@@ -662,40 +682,39 @@ export function CaseBody({
   imageUrls: Record<string, string>;
   sectionPrefix?: number | string;
 }) {
-  const { theme, styles: s } = usePdfTheme();
+  const { theme, styles: s, t } = usePdfTheme();
   const n = (i: number) => (sectionPrefix == null ? String(i + 1) : `${sectionPrefix}.${i}`);
-  const money = (v: number) => `${v.toLocaleString("en-US")} ${data.currency}`;
+  // `data.currency` is already the localized currency word (buildCaseData).
+  const money = (v: number) => t.money(v, data.currency);
 
   return (
     <View>
-      <TableSection number={n(1)} title="Travel Information" wrap={false}>
-        <TRow label="Arrival date" value={fmtDate(data.arrival_date)} />
-        <TRow label="Departure date" value={fmtDate(data.departure_date)} />
-        <TRow label="Airport" value={data.airport} />
-        <TRow label="Airport pickup" value={data.airport_pickup} last />
+      <TableSection number={n(1)} title={t.t("section.travel")} wrap={false}>
+        <TRow label={t.t("row.arrival")} value={fmtDate(data.arrival_date)} />
+        <TRow label={t.t("row.departure")} value={fmtDate(data.departure_date)} />
+        <TRow label={t.t("row.airport")} value={data.airport} />
+        <TRow label={t.t("row.airportPickup")} value={data.airport_pickup} last />
       </TableSection>
 
       {/* Hotel is booked for the whole stay (arrival → departure) */}
-      <TableSection number={n(2)} title="Hotel Information" wrap={false}>
-        <TRow label="Hotel name" value={data.hotel} />
-        <TRow label="Check-in date" value={fmtDate(data.arrival_date)} />
-        <TRow label="Check-out date" value={fmtDate(data.departure_date)} />
+      <TableSection number={n(2)} title={t.t("section.hotel")} wrap={false}>
+        <TRow label={t.t("row.hotelName")} value={data.hotel} />
+        <TRow label={t.t("row.checkIn")} value={fmtDate(data.arrival_date)} />
+        <TRow label={t.t("row.checkOut")} value={fmtDate(data.departure_date)} />
         <TRow
-          label="Total nights"
-          value={data.totalNights ? `${data.totalNights} nights` : null}
+          label={t.t("row.totalNights")}
+          value={data.totalNights ? t.plural("value.nights", data.totalNights) : null}
           last
         />
       </TableSection>
 
-      <TableSection number={n(3)} title="Hospital Information" wrap={false}>
-        <TRow label="Hospital name" value={data.hospital} />
-        <TRow label="Operation date" value={fmtDate(data.surgery_date)} />
+      <TableSection number={n(3)} title={t.t("section.hospital")} wrap={false}>
+        <TRow label={t.t("row.hospitalName")} value={data.hospital} />
+        <TRow label={t.t("row.operationDate")} value={fmtDate(data.surgery_date)} />
         <TRow
-          label="Hospital stay"
+          label={t.t("row.hospitalStay")}
           value={
-            data.hospitalNights
-              ? `${data.hospitalNights} night${data.hospitalNights > 1 ? "s" : ""} accommodation included`
-              : null
+            data.hospitalNights ? t.plural("value.hospitalStay", data.hospitalNights) : null
           }
           last
         />
@@ -707,10 +726,10 @@ export function CaseBody({
           The trade-off is that a very long bullet list is silently clipped, but
           each case starts on a fresh page (CaseDivider) so there is a full page
           of room before that bites. */}
-      <TableSection number={n(4)} title="Package Details" wrap={false}>
+      <TableSection number={n(4)} title={t.t("section.package")} wrap={false}>
         <View style={{ paddingVertical: 12, paddingHorizontal: 14 }}>
           <Text style={{ fontWeight: 700, color: INK, marginBottom: 8, fontSize: 10.5 }}>
-            Procedure: {data.op || "Treatment package"}
+            {t.t("package.procedure", { op: data.op || t.t("package.procedureFallback") })}
           </Text>
           {/* Two explicit columns, NOT one `flexWrap: "wrap"` row. react-pdf
               under-measures a wrapped flex container — the height it reports is
@@ -735,14 +754,14 @@ export function CaseBody({
         </View>
       </TableSection>
 
-      <TableSection number={n(5)} title="Payment Information" wrap={false}>
-        <TRow label="Total package price" value={money(data.total)} />
+      <TableSection number={n(5)} title={t.t("section.payment")} wrap={false}>
+        <TRow label={t.t("row.totalPrice")} value={money(data.total)} />
         {/* Preformatted: shows the original currency when a deposit was paid
             off-currency ("500 Euros (= 540 USD)"), plain money() otherwise. */}
-        <TRow label="Deposit paid" value={data.depositDisplay} />
+        <TRow label={t.t("row.depositPaid")} value={data.depositDisplay} />
         <View style={[s.tRowLast, { backgroundColor: theme.coverSoftBg }]}>
           <Text style={[s.tLabel, { backgroundColor: "transparent", color: theme.coverAccentDark }]}>
-            Remaining balance
+            {t.t("row.balance")}
           </Text>
           <Text style={[s.tValue, { fontSize: 12, fontWeight: 700, color: theme.coverBg }]}>
             {money(Math.max(data.total - data.deposit, 0))}
@@ -750,15 +769,14 @@ export function CaseBody({
         </View>
       </TableSection>
       <Text style={{ fontSize: 8.5, marginTop: -12, marginBottom: 20, color: MUTED }}>
-        Payment method: Cash / Bank Transfer / Card. Remaining balance is to be paid upon arrival
-        in Istanbul before the procedure.
+        {t.t("note.payment")}
       </Text>
 
       {/* Extras quoted alongside the package but settled separately (0020).
           Omitted entirely when empty, and never folded into the total above. */}
       {data.additionalCosts.length > 0 && (
         <>
-          <TableSection number={n(6)} title="Additional Costs" wrap={false}>
+          <TableSection number={n(6)} title={t.t("section.additional")} wrap={false}>
             {data.additionalCosts.map((c, i) => (
               <TRow
                 key={i}
@@ -771,8 +789,7 @@ export function CaseBody({
           {/* Load-bearing: without this a patient reading a total immediately
               followed by more prices assumes the total includes them. */}
           <Text style={{ fontSize: 8.5, marginTop: -12, marginBottom: 20, color: MUTED }}>
-            Additional costs are quoted separately and are not included in the total package price
-            above.
+            {t.t("note.additional")}
           </Text>
         </>
       )}
@@ -808,14 +825,15 @@ export function CompanySection({
   patient: PatientDocData;
   number: number | string;
 }) {
-  const { theme } = usePdfTheme();
+  const { theme, t } = usePdfTheme();
   return (
     <View style={{ marginTop: 20 }}>
+      {/* The section title is the org's own name — never translated. */}
       <TableSection number={number} title={theme.company.name} wrap={false}>
-        <TRow label="Patient coordinator" value={patient.coordinator} />
-        <TRow label="WhatsApp" value={theme.company.whatsapp} />
-        <TRow label="Website" value={theme.company.website} />
-        <TRow label="Location" value={theme.company.location} last />
+        <TRow label={t.t("row.coordinator")} value={patient.coordinator} />
+        <TRow label={t.t("row.whatsapp")} value={theme.company.whatsapp} />
+        <TRow label={t.t("row.website")} value={theme.company.website} />
+        <TRow label={t.t("row.location")} value={theme.company.location} last />
       </TableSection>
     </View>
   );
@@ -823,22 +841,21 @@ export function CompanySection({
 
 /** Closing acknowledgement + two-column signature block — once per document. */
 export function ConfirmationBlock() {
-  const { theme, styles: s } = usePdfTheme();
+  const { theme, styles: s, t } = usePdfTheme();
   return (
     <View wrap={false} style={{ marginTop: 4 }}>
-      <Text style={s.instrHeading}>Confirmation</Text>
+      <Text style={s.instrHeading}>{t.t("confirm.title")}</Text>
       <Text style={{ marginBottom: 26, lineHeight: 1.5, color: TEXT }}>
-        By confirming this document, the patient acknowledges the reservation and treatment plan
-        organized by {theme.company.name}.
+        {t.t("confirm.body", { company: theme.company.name })}
       </Text>
       <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 34 }}>
         <View style={{ flex: 1 }}>
           <View style={{ borderTopWidth: 1, borderTopColor: TABLE_LINE, marginBottom: 5 }} />
-          <Text style={{ color: MUTED, fontSize: 8.5 }}>Patient Signature</Text>
+          <Text style={{ color: MUTED, fontSize: 8.5 }}>{t.t("confirm.signature")}</Text>
         </View>
         <View style={{ flex: 1 }}>
           <View style={{ borderTopWidth: 1, borderTopColor: TABLE_LINE, marginBottom: 5 }} />
-          <Text style={{ color: MUTED, fontSize: 8.5 }}>Date</Text>
+          <Text style={{ color: MUTED, fontSize: 8.5 }}>{t.t("confirm.date")}</Text>
         </View>
       </View>
     </View>

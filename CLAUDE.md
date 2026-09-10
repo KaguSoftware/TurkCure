@@ -1068,6 +1068,138 @@ for viewers west of UTC, and "Overdue" from 3am of the event day.
   **0030_arrival_reminder_title.sql** (⚠️ apply by hand) rewrites existing open
   arrival rows (+1 day, new title) so they don't wait for a case save to heal.
 
+## Recent work — 2026-09-10 custom dashboard periods
+
+The horizon was five fixed presets, so it could not say "the next 45 days" or
+"show me October". A period is now a two-variant union in
+`components/dashboard/horizon.ts` (still a **plain module** — the server page and
+the new action both read its values):
+
+- `{kind:"days"}` covers the presets *and* any free-typed count and is
+  **rolling** (re-resolved from today every render, so a remembered "45 days" is
+  still right tomorrow); `{kind:"range"}` is a **fixed** inclusive day pair and
+  deliberately does not move. Collapsing presets into `days` makes an
+  unrepresentable `{kind:"preset",days:37}` impossible; "is it a preset" is
+  derived. `resolvePeriod` is the single source of the window; `normalizePeriod`
+  is the validator for storage *and* the server action.
+- **`localStorage["tc:dashboard-days"]` keeps its key**, and presets still
+  serialize to the **bare number** the old build wrote, so an older tab or a
+  rollback still reads the common case. Custom periods use a versioned
+  `{v:1,…}` envelope; the legacy bare number is parsed on read.
+- **Local calendar day is now the ONE date convention** (`localDay()` in
+  `lib/dates.ts`, folded into the reminders panel's own filter too). The
+  dashboard used to derive its bound from `toISOString().slice(0,10)` — the UTC
+  day, which is nobody's day and under-included arrivals/payments for an
+  Istanbul user before 03:00. `due_at` is still compared as **epoch ms** (a
+  timestamptz: PostgREST's `+00:00` and `.000Z` are not co-comparable); only the
+  bounds come from the local-day pair.
+- The window memo **froze at mount** (deps were `[days]`), so a tab left open
+  overnight kept yesterday's bounds and stale overdue flags — a minute tick now
+  drives both, as the panel already did for its badges.
+- All three filters gained **lower bounds**, except that **overdue reminders and
+  payments are never filtered out** — a period is a lens on what is coming, not
+  permission to hide something already missed. The panel states it
+  (`overdueBefore`) when the window starts later. **Arrivals are the exception**
+  and get a strict lower bound: a past arrival is history, not an alarm.
+  Payments are sorted **before** slicing (a merged list is no longer in the
+  server's order).
+- **Local-first stands.** Anything inside the fixed forward fetch still filters
+  client-side; only a window reaching past `FETCH_DAYS` or starting in the past
+  calls `lib/actions/dashboard.ts`. This is **not** a return to the reverted
+  per-click `?days=` refetch. ⚠️ The action takes bounds the client has
+  **already resolved** — it runs in UTC on Vercel, so re-deriving a local
+  midnight there would shift every boundary by up to a day.
+- The three period queries moved to **`lib/data/dashboard-window.ts`** so the
+  page and the action cannot drift: a dropped `patients(full_name)` join renders
+  "Case" instead of a patient's name, silently. `ArrivalRow`/`PaymentDueRow`
+  moved to `lib/types.ts` (a `"use server"` module may export only async
+  functions, and the client needs the types).
+- ⚠️ `Select` renders `"—"` when its controlled value matches no option, so the
+  always-present `Custom…` option is **load-bearing** — it doubles as the
+  current-value row and carries the active label.
+- The custom editor is a `Dialog` (a form, and the only thing that is safe at
+  390px — `PopoverLayer` clamps but does not scroll); its state lives in a
+  **child** of `Dialog`, which unmounts children, so every open reseeds.
+
+## Recent work — 2026-09-10 Spanish PDF output
+
+All four PDFs can render in Spanish, chosen at download time. There was no i18n
+anywhere before this.
+
+- **`lib/pdf/strings.ts`** is the single copy source and **collapses** the
+  duplication it inherited: `case-doc.tsx` and `buildCaseDoc.ts` held the same
+  literals verbatim and were kept in step by hand. English is the type source
+  and `ES` is a `Record<PdfStringKey, string>`, so a missing Spanish key is a
+  **build error**, not a blank on a patient's document; an unknown key falls back
+  to English and never renders a raw key. Plurals are `_one`/`_other` (CLDR
+  `one/other`, which en and es share; 0 is plural in both). ⚠️ **Zero imports
+  and never `"use client"`** — `buildCaseDoc` runs in the browser and
+  `PDF_LOCALES.includes` would hit the RSC client-reference-proxy trap.
+- **The locale rides `PdfCtx`** (`makePdfCtx(theme, locale)`), so every
+  primitive reads it through the `usePdfTheme()` it already calls — no prop
+  threading. Still **not** React context: route handlers are bundled under the
+  `react-server` condition, whose React has no `createContext`. `DEFAULT_CTX`
+  stays English, which is why every existing test kept passing untouched.
+- `buildCaseData` takes the locale so **`depositDisplay` and `currency` stay
+  precomputed once** and consumed verbatim by both renderers — the invariant
+  that stops the PDF and the editor seed drifting. **Rule: each route parses
+  `?lang=` ONCE** and hands the same value to `loadCase(s)Data`, `makePdfCtx`
+  and `buildCaseDoc`, or one document prints `15.400 Euros` under
+  `Total package price`.
+- **Seed language is frozen in `source_data.lang`** (jsonb — **no migration**),
+  which `upsertCaseDocument` writes on insert only, so reset-to-template
+  reproduces it. Chosen at create/reset because `buildCaseDoc` stores
+  pre-formatted strings and nothing parses them back. ⚠️ The editor page must
+  read `source_data.lang` explicitly — it builds `sourceData` from **live** data,
+  so without that a reset silently reverts to English. Deliberately not a
+  `coverBlock` attr: Tiptap strips undeclared attributes on load. The editor's
+  own download sends the document's own language (no picker — one that changed
+  only the footer while the body stayed Spanish is a support ticket).
+- `?lang=` is narrowed by `parsePdfLocale` (accepts `es`, `ES`, `es-ES`,
+  `es-MX`; anything else is English) — a bad param must never 500 a document.
+  English URLs stay byte-identical: `pdfLangQuery` returns `""` for English.
+- **Spanish copy is deliberately concise**, not merely translated. Measured with
+  fontkit against the real TTFs: the widest Spanish label is 97.9pt vs a 148.6pt
+  column (English 97.5pt), no package bullet wraps, and the header title is
+  256pt vs English 255pt against ~375pt. So Spanish sits inside the **same
+  geometry** — no locale-dependent styles, and `wrap={false}` sections (which
+  react-pdf **clips silently**, with hyphenation globally disabled) keep the same
+  height. The Spanish payment note uses commas over slashes and "se abona" so it
+  stays one line with real slack. **Avoid `º`/`ª`** — outside the verified glyph
+  set. Fonts needed no work: Playfair and Source Sans 3 cover every Spanish
+  codepoint. Verified empirically by rendering a hostile Spanish fixture
+  (`renderBaseline`'s `generated-es.pdf`/`editor-es.pdf`) and extracting the
+  text: 4 pages like English, all 8 sections present, nothing clipped.
+- ⚠️ **`es-ES` does NOT group four-digit integers** (CLDR
+  `minimumGroupingDigits=2`): 1500 → "1500", 15000 → "15.000". That is correct
+  Spanish typography and most package prices land in the ungrouped band — do not
+  "fix" it. The decimal comma is the small-ICU canary in `strings.test.ts`.
+- `fmtDate` stays `dd.mm.yyyy` in both languages: already unambiguous in
+  Spanish, and since seeded documents freeze dates while chrome re-renders them,
+  a locale-switched separator could show both forms in one document.
+- **English output is unchanged except one line.** Proven with the pixel gate
+  plus pdfjs operator/text extraction: the confirmation paragraph's last line
+  shifts because the old JSX split that sentence into three text runs
+  (`"…organized by "` + `{company}` + `"."`) while the interpolated string is
+  one, so kerning now applies across the joins. Characters, line breaks and line
+  positions are identical; everything else is below 8/255. `editorDoc.tsx`'s
+  `Procedure:` line was merged the same way **on purpose** — two sibling runs
+  there would kern differently from `CaseBody` and break the byte-identity
+  between the generated and edited documents.
+- Instruction sheets translate **chrome only** — the body is author-written
+  markdown (`instruction_templates.language` already models a Spanish template)
+  and the UI says so rather than implying a translation that will not happen.
+
+⚠️ **Pre-existing bug found while verifying, NOT introduced here and NOT fixed:**
+react-pdf's bold-SANS font subset has a broken ToUnicode map, so some glyphs
+**render correctly but extract/copy-paste as control characters**. The footer
+address has always done this in English (`Cd B Blok`, `Saryer`) —
+confirmed against a pre-change baseline. Spanish adds one more instance: the
+Remaining-balance separator copies as `10900` (the period *is* drawn — the
+rendered advance width matches "10.900" exactly, 67.64pt). Visual documents are
+correct; copy-paste, text search and screen readers are not. Worth fixing
+upstream or by moving that one value off `fontWeight: 700`.
+
 ---
 
 _Keep this file current: when you make a materially new decision or change the

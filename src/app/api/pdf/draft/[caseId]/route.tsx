@@ -5,6 +5,7 @@ import { createClient, getProfile } from "@/lib/supabase/server";
 import { getOrganization } from "@/lib/data/org";
 import { fmtDate, PdfHeader, PdfFooter, makePdfCtx, renderThemedPdf, withSafeLogo } from "@/lib/pdf/common";
 import { orgToPdfTheme, DEFAULT_PDF_THEME } from "@/lib/pdf/theme";
+import { parsePdfLocale } from "@/lib/pdf/strings";
 import { loadCaseData, pdfFilenameHeaders, CoverPage } from "@/lib/pdf/case-doc";
 import { EditorDocBody, findCoverAttrs } from "@/lib/pdf/editorDoc";
 import { buildCaseDoc } from "@/lib/documents/buildCaseDoc";
@@ -29,25 +30,44 @@ export const runtime = "nodejs";
  */
 export async function POST(request: Request, { params }: { params: Promise<{ caseId: string }> }) {
   const body = await request.json().catch(() => null);
-  const doc = (body as { doc?: EditorDocJSON } | null)?.doc;
+  const payload = body as { doc?: EditorDocJSON; lang?: string } | null;
+  const doc = payload?.doc;
   if (!doc || typeof doc !== "object" || !Array.isArray((doc as EditorDocJSON).content)) {
     return new NextResponse("Invalid document", { status: 400 });
   }
-  return render(await params, doc);
+  // The editor sends its document's own language, so chrome and body agree.
+  const lang = payload?.lang ?? new URL(request.url).searchParams.get("lang");
+  return render(await params, doc, lang);
 }
 
-export async function GET(_request: Request, { params }: { params: Promise<{ caseId: string }> }) {
-  return render(await params, null);
+export async function GET(request: Request, { params }: { params: Promise<{ caseId: string }> }) {
+  return render(await params, null, new URL(request.url).searchParams.get("lang"));
 }
 
-async function render({ caseId }: { caseId: string }, override: EditorDocJSON | null) {
+async function render(
+  { caseId }: { caseId: string },
+  override: EditorDocJSON | null,
+  langParam: string | null
+) {
   const profile = await getProfile();
   if (!profile || !profile.active) return new NextResponse("Unauthorized", { status: 401 });
 
   const supabase = await createClient();
 
+  // A stored document's own language wins over ?lang=. buildCaseDoc freezes
+  // pre-formatted strings into `content` and nothing parses them back, so a
+  // seed must reproduce the language the document was written in — otherwise
+  // rendering an English document with ?lang=es would bake Spanish money
+  // strings into it on the next save.
+  const stored = override ? null : await getCaseDocument(caseId);
+  const storedLang = (stored?.source_data as { lang?: string } | null | undefined)?.lang;
+  // Chrome (footer, page numbers, header) follows the request; the body is
+  // whatever language it was seeded in.
+  const chromeLocale = parsePdfLocale(langParam);
+  const bodyLocale = parsePdfLocale(storedLang ?? langParam);
+
   const [loaded, org] = await Promise.all([
-    loadCaseData(supabase, caseId),
+    loadCaseData(supabase, caseId, bodyLocale),
     getOrganization(profile.org_id),
   ]);
   // Route handlers bypass the app layout's suspension redirect — enforce the
@@ -56,16 +76,19 @@ async function render({ caseId }: { caseId: string }, override: EditorDocJSON | 
   if (!loaded) return new NextResponse("Not found", { status: 404 });
   const { case: caseData, patient, imageUrls } = loaded;
 
-  const ctx = makePdfCtx(await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME));
+  const ctx = makePdfCtx(
+    await withSafeLogo(org ? orgToPdfTheme(org) : DEFAULT_PDF_THEME),
+    chromeLocale
+  );
   const s = ctx.styles;
+  const t = ctx.t;
 
   // An explicit document (the editor's live preview) wins; then a stored draft;
   // then a fresh seed.
-  const stored = override ? null : await getCaseDocument(caseId);
   const doc =
     override ??
     (stored?.content as EditorDocJSON | undefined) ??
-    buildCaseDoc(caseData, patient, ctx.theme.company);
+    buildCaseDoc(caseData, patient, ctx.theme.company, bodyLocale);
 
   // Instruction images are signed URLs that expire, so they are never stored in
   // the document — they are re-attached at render time from the live case.
@@ -77,10 +100,10 @@ async function render({ caseId }: { caseId: string }, override: EditorDocJSON | 
   const pdf = (
     <Document title={`${org?.name ?? "TurkCure"} — ${patient.full_name}`}>
       <CoverPage
-        title={cover.title ?? "Treatment & Reservation"}
-        titleAccent={cover.titleAccent ?? "Confirmation"}
+        title={cover.title ?? t.t("cover.title")}
+        titleAccent={cover.titleAccent ?? t.t("cover.titleAccent")}
         tagline={cover.tagline ?? ctx.theme.company.tagline}
-        preparedForLabel={cover.preparedForLabel ?? "Prepared for"}
+        preparedForLabel={cover.preparedForLabel ?? t.t("cover.preparedFor")}
         patientName={cover.patientName ?? patient.full_name}
         treatments={cover.treatments ?? []}
         line1={cover.line1 ?? ""}
@@ -91,8 +114,8 @@ async function render({ caseId }: { caseId: string }, override: EditorDocJSON | 
       <Page size="A4" style={s.page}>
         <PdfHeader
           accent="gold"
-          title={<Text style={s.docTitle}>Treatment &amp; Reservation Confirmation</Text>}
-          meta={`WOF  ·  Issued ${issued}  ·  Ref ${caseData.ref}`}
+          title={<Text style={s.docTitle}>{t.t("doc.headerTitle")}</Text>}
+          meta={`${t.t("meta.wof")}  ·  ${t.t("meta.issued")} ${issued}  ·  ${t.t("meta.ref")} ${caseData.ref}`}
         />
         <EditorDocBody doc={withImages} />
         <PdfFooter />

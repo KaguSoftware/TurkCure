@@ -16,6 +16,7 @@ import {
   resetCaseDocument,
 } from "@/lib/actions/case-documents";
 import { buildCaseDoc } from "@/lib/documents/buildCaseDoc";
+import type { PdfLocale } from "@/lib/pdf/strings";
 import type { EditorDocJSON } from "@/lib/documents/blocks";
 import type { CaseDocData, PatientDocData } from "@/lib/pdf/case-doc";
 import type { PdfCompany } from "@/lib/pdf/theme";
@@ -54,7 +55,7 @@ export function DocumentEditorPage({
   /** `company` rides along so the client-side rebuild paths (reset, corrupt
    *  draft) can re-seed with the org's identity — buildCaseDoc runs in the
    *  browser here, so the branding must arrive as serialized data. */
-  sourceData: { case: CaseDocData; patient: PatientDocData; company: PdfCompany };
+  sourceData: { case: CaseDocData; patient: PatientDocData; company: PdfCompany; lang: PdfLocale };
   /** Org-branded --doc-* sheet overrides (orgToDocVars). */
   docVars?: Record<string, string>;
   status: "draft" | "finalized";
@@ -108,7 +109,7 @@ export function DocumentEditorPage({
         const res = await fetch(`/api/pdf/draft/${caseId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ doc }),
+          body: JSON.stringify({ doc, lang: sourceData.lang }),
         });
         if (!res.ok) {
           setPreviewError(await res.text());
@@ -166,7 +167,7 @@ export function DocumentEditorPage({
       const res = await fetch(`/api/pdf/draft/${caseId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ doc }),
+        body: JSON.stringify({ doc, lang: sourceData.lang }),
       });
       if (!res.ok) {
         toast.error("Could not generate the PDF.");
@@ -187,7 +188,7 @@ export function DocumentEditorPage({
   async function onReset() {
     setConfirmReset(false);
     setBusy("reset");
-    const rebuilt = buildCaseDoc(sourceData.case, sourceData.patient, sourceData.company);
+    const rebuilt = buildCaseDoc(sourceData.case, sourceData.patient, sourceData.company, sourceData.lang);
     const r = await resetCaseDocument(patientId, caseId, rebuilt);
     setBusy(null);
     if (r.error) return toast.error(r.error);
@@ -300,7 +301,7 @@ export function DocumentEditorPage({
               // A corrupt or outdated draft: rebuild from the frozen snapshot
               // rather than letting Tiptap fall back to an empty document that
               // the next save would persist over the real one.
-              const rebuilt = buildCaseDoc(sourceData.case, sourceData.patient, sourceData.company);
+              const rebuilt = buildCaseDoc(sourceData.case, sourceData.patient, sourceData.company, sourceData.lang);
               editorApi.current?.setContent(rebuilt);
               setLiveContent(rebuilt);
               setDirty(true);

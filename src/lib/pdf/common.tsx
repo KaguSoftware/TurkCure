@@ -3,6 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { COMPANY } from "./company";
 import { DEFAULT_PDF_THEME, textMark, type PdfTheme } from "./theme";
+import { PDF_T, type PdfLocale, type PdfT } from "./strings";
 import {
   StyleSheet,
   Font,
@@ -283,9 +284,11 @@ export const pdfStyles = makePdfStyles(DEFAULT_PDF_THEME);
 export interface PdfCtx {
   theme: PdfTheme;
   styles: PdfStyles;
+  /** Locale-bound copy and number formatting; `t.locale` is the render locale. */
+  t: PdfT;
 }
 
-const DEFAULT_CTX: PdfCtx = { theme: DEFAULT_PDF_THEME, styles: pdfStyles };
+const DEFAULT_CTX: PdfCtx = { theme: DEFAULT_PDF_THEME, styles: pdfStyles, t: PDF_T.en };
 
 /**
  * The active theme for the render in progress. NOT React context: Next
@@ -295,7 +298,9 @@ const DEFAULT_CTX: PdfCtx = { theme: DEFAULT_PDF_THEME, styles: pdfStyles };
  * safe instead because react-pdf mounts on a synchronous legacy root — every
  * component (and so every usePdfTheme() read) executes before renderToBuffer
  * hits its first await; only layout/font work is async. Concurrent renders in
- * one lambda therefore never observe each other's theme. If react-pdf ever
+ * one lambda therefore never observe each other's theme. The render LOCALE
+ * rides here for exactly the same reason — it is the same object, so every
+ * t() read is subject to the same guarantee. If react-pdf ever
  * moves to an async-concurrent component phase, revisit this.
  */
 let currentCtx: PdfCtx = DEFAULT_CTX;
@@ -304,8 +309,8 @@ export function usePdfTheme(): PdfCtx {
   return currentCtx;
 }
 
-export function makePdfCtx(theme: PdfTheme): PdfCtx {
-  return { theme, styles: makePdfStyles(theme) };
+export function makePdfCtx(theme: PdfTheme, locale: PdfLocale = "en"): PdfCtx {
+  return { theme, styles: makePdfStyles(theme), t: PDF_T[locale] };
 }
 
 /**
@@ -515,7 +520,7 @@ export function TRow({ label, value, last }: { label: string; value?: string | n
 /** Fixed footer with the company address, url and page numbers. Empty company
  *  lines are skipped — a fresh org may not have filled them in yet. */
 export function PdfFooter() {
-  const { theme, styles } = usePdfTheme();
+  const { theme, styles, t } = usePdfTheme();
   return (
     <>
       <View style={styles.footer} fixed>
@@ -527,7 +532,9 @@ export function PdfFooter() {
       <Text
         style={styles.pageNumber}
         fixed
-        render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}
+        render={({ pageNumber, totalPages }) =>
+          t.t("footer.page", { page: pageNumber, total: totalPages })
+        }
       />
     </>
   );
@@ -546,9 +553,10 @@ export function nightsBetween(from: string | null, to: string | null): number | 
   return nights > 0 ? nights : null;
 }
 
-/** Human-readable gender, or "—" when unknown. */
-export function fmtGender(g: string | null | undefined): string {
-  if (g === "female") return "Female";
-  if (g === "male") return "Male";
+/** Human-readable gender, or "—" when unknown. Takes the locale bundle
+ *  explicitly so the signature change is visible at every call site. */
+export function fmtGender(g: string | null | undefined, t: PdfT): string {
+  if (g === "female") return t.t("gender.female");
+  if (g === "male") return t.t("gender.male");
   return "—";
 }

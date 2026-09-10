@@ -35,6 +35,7 @@ import type {
 } from "@/lib/types";
 import { PatientFormDialog } from "./patient-form";
 import { CombinedPdfDialog } from "./combined-pdf-dialog";
+import { PdfDownloadSplit, pdfLangQuery, usePdfLanguage } from "./pdf-language";
 import { CaseTab } from "./case-tab";
 import { MoneyTab } from "./money/money-tab";
 import { InstructionsTab } from "./instructions-tab";
@@ -100,6 +101,8 @@ export function PatientDetail({
   const setTab = (t: (typeof TABS)[number]) => setParam("tab", t);
   const [editOpen, setEditOpen] = React.useState(false);
   const [combinedOpen, setCombinedOpen] = React.useState(false);
+  // One language choice for every PDF on this page, remembered per browser.
+  const [pdfLang, setPdfLang] = usePdfLanguage();
   const [confirmSync, setConfirmSync] = React.useState(false);
   const syncing = useAction();
   // Which case is being viewed; "new" shows an empty create form for a repeat visit.
@@ -248,17 +251,22 @@ export function PatientDetail({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {activeCase && (
-              <a href={`/api/pdf/${activeCase.id}`} download>
-                <Button variant="secondary">
-                  <FileDown /> Download PDF
-                </Button>
-              </a>
+              <PdfDownloadSplit
+                href={(l) => `/api/pdf/${activeCase.id}${pdfLangQuery(l)}`}
+                lang={pdfLang}
+                onLangChange={setPdfLang}
+              >
+                <FileDown /> Download PDF
+              </PdfDownloadSplit>
             )}
             {/* Opens the editable copy. The plain download above keeps working
                 and bypasses the editor entirely, so nothing changes for a case
-                nobody edits. */}
+                nobody edits. The language rides along because a NEW document is
+                seeded in it and then keeps it for good. */}
             {activeCase && (
-              <Link href={`/patients/${patient.id}/document/${activeCase.id}`}>
+              <Link
+                href={`/patients/${patient.id}/document/${activeCase.id}${pdfLangQuery(pdfLang)}`}
+              >
                 <Button variant="secondary">
                   <FileText /> Edit document
                 </Button>
@@ -400,6 +408,8 @@ export function PatientDetail({
         open={combinedOpen}
         onClose={() => setCombinedOpen(false)}
         cases={cases}
+        lang={pdfLang}
+        onLangChange={setPdfLang}
       />
 
       <PatientFormDialog
