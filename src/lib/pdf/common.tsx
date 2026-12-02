@@ -101,6 +101,10 @@ export const LABEL_BG = "#faf8f2";
 function buildStyles(theme: PdfTheme) {
   return StyleSheet.create({
     page: {
+      // Paint the sheet explicitly. Without it the page is transparent, and
+      // viewers that don't composite onto white (WhatsApp's in-app preview in
+      // dark mode) show our dark ink on a black page — invisible.
+      backgroundColor: "#ffffff",
       paddingTop: 48,
       paddingHorizontal: 50,
       paddingBottom: 76,
